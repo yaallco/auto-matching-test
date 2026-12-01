@@ -125,3 +125,75 @@ time out and load the database for everyone.
 The two existing tests cover `normalizeLabel` and `dayDiff`; nothing covers the matching rules.
 The SIREN is hard-coded in `main.ts`, and there is no way to see what the job would do without
 letting it write.
+
+---
+
+# What I changed
+
+The rules now live in a small domain model, `src/domain`:
+
+- value objects for money (`Money`, integer cents), days (`CalendarDate`, no time, no timezone)
+  and bank labels (`BankLabel`, compared word by word);
+- two entities whose methods carry the rules: `SupplierInvoice.couldBePaidBy(transaction)` and
+  `BankTransaction.isOutgoing()` / `isBooked()`;
+- one domain service, `auto-matching.ts`, which decides and keeps one transaction per invoice.
+
+The use case (`src/application`) loads, decides and saves. Postgres sits behind a single
+repository port (`src/infrastructure`). The migration stores money as `numeric` and due dates as
+`date`, adds a unique index so that an invoice is matched once, and records `matched_at` and
+`match_source`.
+
+For each open transaction:
+
+1. skip incoming money and bank lines not booked yet;
+2. keep the invoices that could be paid by it: status `ToPay` or `Pending`, same total to the
+   cent, due date from 3 days before to 30 days after;
+3. rule out an invoice when the label mentions another known supplier and does not fully name the
+   invoice's own;
+4. one invoice left: match it. Several: match only if the label cites exactly one of their
+   numbers. Otherwise abstain;
+5. when two transactions claim the same invoice, neither gets it.
+
+On the seed: 244 matches (232 single candidates, 12 cited invoice numbers), 158 ambiguous, 2
+conflicts (the rent line imported twice), 579 without a candidate and 204 skipped (152 incoming,
+52 pending). That is half the matches of the old job, on purpose. The run takes 0.6 s instead of
+38 s, gives the same result in every timezone, and a second run matches nothing. The 13 scenarios
+are pinned by an integration test on a real Postgres (Testcontainers, so `npm test` needs Docker).
+`npm start -- --dry-run` shows what a run would write.
+
+I found one bug in my own rules by reading every match whose label does not name its supplier. I
+first ruled an invoice out only when the label named another supplier in full, which let six wrong
+matches through: `VIR SEPA LEFEBVRE AVOCATS` paid a Kiloutou invoice because the supplier is
+called "Cabinet Lefebvre Avocats". One word of another supplier now rules an invoice out.
+
+# Note
+
+**Left undone on purpose.** One transaction pays one invoice of the same amount: partial
+payments, one transfer for several invoices, bank fees, foreign currencies and credit notes are
+out. There are no foreign keys and no uniqueness on `(account_id, remote_id)`, because the seed
+itself holds an orphan transaction and a bank line imported twice; those constraints need a data
+clean-up first, and the conflict rule covers the duplicate meanwhile. Concurrency is optimistic: a
+run that loses the race saves nothing and can run again. A lock per company comes next if runs
+overlap often. Matches written by the old job are left as they are: nothing tells them apart from
+manual ones, so they should be reviewed, not reverted blindly.
+
+**What I need from product.**
+
+- `Paid` invoices: settled some other way, or marked paid by the customer before the bank line
+  arrived? I excluded them, but the seed has real pairs among them (`VIR TRANSGOURMET
+  F-2026-00007` and the `Paid` invoice F-2026-00007). This decision moves the most matches.
+- Pending bank lines: wait until they are booked, as now, or match them early?
+- 157 of the 158 ambiguous cases are recurring invoices from one supplier, with 8 candidates at
+  the median. Is "the oldest unpaid invoice" acceptable for subscriptions, or must a person choose?
+- Invoices without a due date: is there another date, such as the issue date, we can trust?
+- The −3/+30 window should be checked against real confirmed matches; direct debits are often
+  taken before the due date.
+
+**What I would build next.**
+
+1. A review queue: store ambiguous decisions with their candidates so the customer confirms in one
+   click. It turns abstentions into quick manual work and gives us labelled data.
+2. Stronger evidence than label text: the creditor identifier of SEPA direct debits, the IBAN of
+   transfers, and supplier aliases learnt from confirmed matches.
+3. Precision per rule, measured on the matches customers undo, before relaxing any rule.
+4. Matching triggered when a bank line or an invoice arrives, instead of a batch over everything.
