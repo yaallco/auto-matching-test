@@ -149,7 +149,8 @@ For each open transaction:
 1. skip incoming money and bank lines not booked yet;
 2. keep the invoices that could be paid by it: status `ToPay`, `Pending` or `Paid`, same total to
    the cent, due date from 3 days before to 30 days after. A `Paid` invoice with no bank line
-   stays in, since this transaction may be what paid it;
+   stays in, since this transaction may be what paid it, and so does an invoice this job matched
+   on an earlier run, so that a run never builds on the matches of the one before;
 3. rule out an invoice when the label mentions another known supplier and nothing that could mean
    the invoice's own. When it could mean both, the invoice stays in doubt: it competes but is never
    matched. Part of the name is enough (`ORANGE BUSINESS` could be Orange Business Services, `OVH
@@ -158,7 +159,9 @@ For each open transaction:
 4. one invoice left, or exactly one whose number the label cites: that is the one. Otherwise
    abstain. A number counts as cited only with 6 characters or more mixing letters and digits, or
    without letters 9 digits or more, since a day, a word or a date such as `12/05/2026` can turn up
-   in a label by chance. If the invoice is already `Paid`, report it and write nothing;
+   in a label by chance. If the invoice is already `Paid`, report it and write nothing. If this job
+   matched it on an earlier run, report it separately, even when it is now `Paid`: that match is
+   wrong, this line is a duplicate, or the invoice was paid twice;
 5. being the only candidate is not enough when another open transaction, booked or not, could
    have paid the same invoice, unless that one alone is tied to another invoice; an invoice given to
    two transactions goes to neither.
@@ -194,23 +197,30 @@ OVH SAS` lines go from no candidate to ambiguous. The same review caught `ECH 13
 "13", hence the length and letters in rule 4; dropping such a citation can also leave a single
 real one, and a match.
 
+A fourth came from running the job twice. The invoices a run matched used to vanish from the next
+run, so a bank line left ambiguous between one of them and another invoice got the other one the
+next night, on evidence the first run had judged too weak. They now compete without ever being
+matched again: on the same data, running the job twice gives the same matches as running it once.
+
 # Note
 
 **Left undone on purpose.** One transaction pays one invoice of the same amount: partial payments,
 one transfer for several invoices, bank fees, foreign currencies and credit notes are out. Rule 5
 only sees the bank lines present at run time: a line that arrives later, up to 3 days after the due
-date, cannot contest a match already written. There are no foreign keys and no uniqueness on
-`(account_id, remote_id)`, because the seed itself holds an orphan transaction and a bank line
-imported twice; those constraints need a data clean-up first, and the conflict rule covers the
-duplicate meanwhile. Concurrency is optimistic: a run that loses the race saves nothing and can run
-again. A lock per company comes next if runs overlap often. Matches written by the old job are left
-as they are: nothing tells them apart from manual ones, so they should be reviewed, not reverted
-blindly. That review comes before the migration: after one run of the old job on the seed, 12
-invoices are matched to two live transactions and the unique index refuses to build. The migration
-runs in one transaction, so it then changes nothing; it is the same with a due date it refuses to
-guess (with `psql`, pass `-X -v ON_ERROR_STOP=1`, or it still exits with 0). Afterwards, whatever
-writes due dates must send YYYY-MM-DD: Postgres would read `05/08/2026` into the `date` column by
-its DateStyle, month first by default, without an error.
+date, cannot contest a match already written. Conversely, an invoice the job matched keeps
+competing, for bank lines dated from 30 days before its due date to 3 days after: a later line that
+fits it and one other invoice stays ambiguous, unless its label cites or rules out one of them.
+There are no foreign keys and no uniqueness on `(account_id, remote_id)`, because the seed itself
+holds an orphan transaction and a bank line imported twice; those constraints need a data clean-up
+first, and the conflict rule covers the duplicate meanwhile. Concurrency is optimistic: a run that
+loses the race saves nothing and can run again. A lock per company comes next if runs overlap often.
+Matches written by the old job are left as they are: nothing tells them apart from manual ones, so
+they should be reviewed, not reverted blindly. That review comes before the migration: after one run
+of the old job on the seed, 12 invoices are matched to two live transactions and the unique index
+refuses to build. The migration runs in one transaction, so it then changes nothing; it is the same
+with a due date it refuses to guess (with `psql`, pass `-X -v ON_ERROR_STOP=1`, or it still exits
+with 0). Afterwards, whatever writes due dates must send YYYY-MM-DD: Postgres would read
+`05/08/2026` into the `date` column by its DateStyle, month first by default, without an error.
 
 **What I need from product.**
 

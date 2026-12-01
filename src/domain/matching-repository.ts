@@ -5,7 +5,10 @@ import { SupplierInvoice } from './supplier-invoice';
 export interface OpenItems {
   /** Live transactions of the company's accounts that are not matched yet. */
   transactions: BankTransaction[];
-  /** Live invoices of the company that no transaction pays yet. */
+  /**
+   * Live invoices of the company, except those matched by hand or by the old job, which are
+   * settled. Those this job matched are kept, flagged, so that they still compete.
+   */
   invoices: SupplierInvoice[];
   /** Every supplier the company has invoices from, to recognise them in bank labels. */
   supplierNames: string[];

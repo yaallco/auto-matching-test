@@ -25,6 +25,7 @@ export function anInvoice(
     vatAmount?: string;
     dueDate?: string | null;
     status?: string;
+    matchedByThisJob?: boolean;
   } = {},
 ): SupplierInvoice {
   const dueDate = overrides.dueDate === undefined ? '2026-05-10' : overrides.dueDate;
@@ -36,5 +37,6 @@ export function anInvoice(
     vatAmount: Money.fromDecimal(overrides.vatAmount ?? '20.00'),
     dueDate: dueDate === null ? null : CalendarDate.parse(dueDate),
     status: overrides.status ?? 'ToPay',
+    matchedByThisJob: overrides.matchedByThisJob ?? false,
   });
 }

@@ -20,18 +20,22 @@ const OPEN_TRANSACTIONS = `
      and t.date is not null
    order by t.date, t.id`;
 
+// An invoice matched by hand, or by the old job, is settled. One this job matched still competes,
+// so that a second run decides as the first did. The join has the condition of the unique index,
+// which allows one live match per invoice, so it never duplicates a row. A match on a deleted bank
+// line no longer counts.
 const OPEN_INVOICES = `
   select i.id, i.supplier_name, i.invoice_number,
          i.tax_free_total::text as tax_free_total, i.vat_amount::text as vat_amount,
-         to_char(i.due_date, 'YYYY-MM-DD') as due_date, i.invoice_status
+         to_char(i.due_date, 'YYYY-MM-DD') as due_date, i.invoice_status,
+         coalesce(m.match_source = 'auto', false) as matched_by_this_job
     from buying_invoice i
+    left join transaction m on m.matched_invoice_id = i.id and m.deleted_at is null
    where i.company_id = $1
      and i.deleted_at is null
      and i.tax_free_total is not null
      and i.vat_amount is not null
-     and not exists (
-       select 1 from transaction t where t.matched_invoice_id = i.id and t.deleted_at is null
-     )
+     and (m.id is null or m.match_source = 'auto')
    order by i.id`;
 
 const SUPPLIER_NAMES = `
@@ -118,6 +122,7 @@ interface InvoiceRow {
   vat_amount: string;
   due_date: string | null;
   invoice_status: string;
+  matched_by_this_job: boolean;
 }
 
 function toTransaction(row: TransactionRow): BankTransaction {
@@ -139,5 +144,6 @@ function toInvoice(row: InvoiceRow): SupplierInvoice {
     vatAmount: Money.fromDecimal(row.vat_amount),
     dueDate: row.due_date === null ? null : CalendarDate.parse(row.due_date),
     status: row.invoice_status,
+    matchedByThisJob: row.matched_by_this_job,
   });
 }

@@ -23,6 +23,12 @@ export class SupplierInvoice {
   readonly total: Money;
   readonly dueDate: CalendarDate | null;
   readonly status: string;
+  /**
+   * Matched by an earlier run of this job. It still competes, so that a run never builds on the
+   * matches of the one before, but it is never matched again. An invoice matched by hand, or by the
+   * old job, is settled and not loaded at all.
+   */
+  readonly matchedByThisJob: boolean;
 
   constructor(props: {
     id: string;
@@ -32,6 +38,7 @@ export class SupplierInvoice {
     vatAmount: Money;
     dueDate: CalendarDate | null;
     status: string;
+    matchedByThisJob: boolean;
   }) {
     this.id = props.id;
     this.supplierName = props.supplierName;
@@ -39,6 +46,7 @@ export class SupplierInvoice {
     this.total = props.taxFreeTotal.plus(props.vatAmount);
     this.dueDate = props.dueDate;
     this.status = props.status;
+    this.matchedByThisJob = props.matchedByThisJob;
   }
 
   /** The rule of the job: owed or paid, same amount to the cent, due date in the window. */

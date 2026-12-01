@@ -8,8 +8,10 @@ import { PostgresMatchingRepository } from '../infrastructure/postgres-matching-
 import { runAutoMatching, UnknownCompanyError } from './run-auto-matching';
 
 const SIREN = '900997767';
+const COMPANY = 'c0000000-0000-4000-8000-00000000000a';
+const ACCOUNT = 'ac000000-0000-4000-8000-000000000001';
 
-/** The ids of the hand-written scenarios of the seed, e.g. id('e0000004', 1). */
+/** Ids shaped like those of the hand-written scenarios of the seed, e.g. id('e0000004', 1). */
 const id = (prefix: string, index: number) => `${prefix}-0000-4000-8000-00000000000${index}`;
 
 describe('runAutoMatching against the seed', () => {
@@ -72,7 +74,15 @@ describe('runAutoMatching against the seed', () => {
     expect(report).toEqual({
       dryRun: true,
       transactions: 1187,
-      outcomes: { matched: 243, already_paid: 104, ambiguous: 176, conflict: 2, no_candidate: 458, skipped: 204 },
+      outcomes: {
+        matched: 243,
+        already_paid: 104,
+        already_matched: 0,
+        ambiguous: 176,
+        conflict: 2,
+        no_candidate: 458,
+        skipped: 204,
+      },
     });
   });
 
@@ -124,12 +134,44 @@ describe('runAutoMatching against the seed', () => {
     expect(rows[0].matched).toBe(0);
   });
 
-  it('matches nothing more on a second run', async () => {
+  it('matches nothing more on a second run, even when dropping an invoice it matched would leave another alone', async () => {
+    // Two Orange invoices of 777.77. The first line cites one of them; the second could pay either,
+    // so it stays ambiguous. On the next run, the invoice the first line took must still compete.
+    const [cited, neighbour, citing, other] = [id('f0000099', 1), id('f0000099', 2), id('e0000099', 1), id('e0000099', 2)];
+    await pool.query(
+      `insert into buying_invoice
+         (id, company_id, supplier_name, invoice_number, tax_free_total, vat_amount, due_date, invoice_status)
+       values ($1, $3, 'Orange', 'F-2026-99001', 648.14, 129.63, '2026-05-10', 'ToPay'),
+              ($2, $3, 'Orange', 'F-2026-99002', 648.14, 129.63, '2026-05-12', 'ToPay')`,
+      [cited, neighbour, COMPANY],
+    );
+    await pool.query(
+      `insert into transaction (id, account_id, amount, label, status, date)
+       values ($1, $3, -777.77, 'PRLV SEPA ORANGE F-2026-99001', 'Booked', '2026-05-10'),
+              ($2, $3, -777.77, 'PRLV SEPA ORANGE', 'Booked', '2026-05-11')`,
+      [citing, other, ACCOUNT],
+    );
+
     const first = await runAutoMatching(repository, { siren: SIREN });
     const second = await runAutoMatching(repository, { siren: SIREN });
 
     expect(first.outcomes.matched).toBeGreaterThan(0);
+    expect(await matchedInvoiceOf(citing)).toBe(cited);
     expect(second.outcomes.matched).toBe(0);
+    expect(await matchedInvoiceOf(other)).toBeNull();
+  });
+
+  it('loads the invoices it matched as rivals for the next run, never those matched by hand', async () => {
+    await runAutoMatching(repository, { siren: SIREN });
+    await pool.query(`update transaction set match_source = 'manual' where id = $1`, [id('e0000003', 1)]);
+    await pool.query('update transaction set deleted_at = now() where id = $1', [id('e0000007', 1)]);
+
+    const { invoices } = (await repository.loadOpenItems(SIREN))!;
+    const loaded = (invoiceId: string) => invoices.find((invoice) => invoice.id === invoiceId);
+    expect(loaded(id('f0000001', 1))?.matchedByThisJob).toBe(true); // matched by the first run
+    expect(loaded(id('f0000007', 1))?.matchedByThisJob).toBe(false); // its bank line was deleted since
+    expect(loaded(id('f0000003', 1))).toBeUndefined(); // matched by the first run, then marked manual
+    expect(loaded(id('f0000005', 1))).toBeUndefined(); // matched before the job ran, by hand or by the old job
   });
 
   it('writes nothing on a dry run', async () => {

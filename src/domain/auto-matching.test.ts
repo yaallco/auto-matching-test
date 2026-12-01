@@ -220,6 +220,13 @@ describe('decide', () => {
     expect(decision).toMatchObject({ outcome: 'already_paid', invoiceId: 'paid', reason: 'invoice_number_in_label' });
   });
 
+  it.each(['ToPay', 'Paid'])('reports an invoice this job matched on an earlier run separately, even %s', (status) => {
+    const invoice = anInvoice({ id: 'taken', status, matchedByThisJob: true });
+    const decision = decide(aTransaction(), [invoice], SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'already_matched', invoiceId: 'taken', reason: 'only_candidate' });
+  });
+
   it('does not let a cancelled invoice compete', () => {
     const invoices = [anInvoice({ id: 'open' }), anInvoice({ id: 'cancelled', status: 'Cancelled' })];
     const decision = decide(aTransaction(), invoices, SUPPLIERS);
@@ -293,11 +300,13 @@ describe('matchTransactions', () => {
       anInvoice({ id: 'x', invoiceNumber: 'F-2026-00001', dueDate: '2026-06-05' }),
       anInvoice({ id: 'y', invoiceNumber: 'F-2026-00002', dueDate: '2026-05-10' }),
       anInvoice({ id: 'paid', invoiceNumber: 'F-2026-00003', status: 'Paid', dueDate: '2026-05-09' }),
+      anInvoice({ id: 'taken', invoiceNumber: 'F-2026-00004', dueDate: '2026-05-08', matchedByThisJob: true }),
     ];
     const decisions = matchTransactions(
       [
         aTransaction({ id: 'cites-y', label: 'PRLV SEPA ORANGE SA F-2026-00002' }),
         aTransaction({ id: 'cites-paid', label: 'PRLV SEPA ORANGE SA F-2026-00003' }),
+        aTransaction({ id: 'cites-taken', label: 'PRLV SEPA ORANGE SA F-2026-00004' }),
         aTransaction({ id: 'only-x', date: '2026-06-05' }),
       ],
       invoices,
@@ -307,6 +316,7 @@ describe('matchTransactions', () => {
     expect(decisions).toMatchObject([
       { outcome: 'matched', transactionId: 'cites-y', invoiceId: 'y' },
       { outcome: 'already_paid', transactionId: 'cites-paid', invoiceId: 'paid' },
+      { outcome: 'already_matched', transactionId: 'cites-taken', invoiceId: 'taken' },
       { outcome: 'matched', transactionId: 'only-x', invoiceId: 'x', reason: 'only_candidate' },
     ]);
   });

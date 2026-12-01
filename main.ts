@@ -32,6 +32,7 @@ function print(siren: string, { dryRun, transactions, outcomes }: MatchingReport
   console.log(`  open transactions  ${transactions}`);
   console.log(`  matched            ${outcomes.matched}`);
   console.log(`  already paid       ${outcomes.already_paid}`);
+  console.log(`  already matched    ${outcomes.already_matched}`);
   console.log(`  ambiguous          ${outcomes.ambiguous}`);
   console.log(`  conflict           ${outcomes.conflict}`);
   console.log(`  no candidate       ${outcomes.no_candidate}`);

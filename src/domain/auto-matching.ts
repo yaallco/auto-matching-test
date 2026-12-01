@@ -6,6 +6,7 @@ export type MatchReason = 'only_candidate' | 'invoice_number_in_label';
 export type MatchDecision =
   | { outcome: 'matched'; transactionId: string; invoiceId: string; reason: MatchReason; candidateIds: string[] }
   | { outcome: 'already_paid'; transactionId: string; invoiceId: string; reason: MatchReason; candidateIds: string[] }
+  | { outcome: 'already_matched'; transactionId: string; invoiceId: string; reason: MatchReason; candidateIds: string[] }
   | { outcome: 'ambiguous'; transactionId: string; candidateIds: string[] }
   | { outcome: 'conflict'; transactionId: string; invoiceId: string }
   | { outcome: 'no_candidate'; transactionId: string }
@@ -126,12 +127,23 @@ function claimsOf(decision: MatchDecision, tiedTo: Map<string, number>): string[
   return 'candidateIds' in decision ? decision.candidateIds : [];
 }
 
-/** The invoice a decision designates, matched or already paid. */
+/** The invoice a decision designates, whether it is matched or only reported. */
 function tieOf(decision: MatchDecision): string[] {
-  return decision.outcome === 'matched' || decision.outcome === 'already_paid' ? [decision.invoiceId] : [];
+  switch (decision.outcome) {
+    case 'matched':
+    case 'already_paid':
+    case 'already_matched':
+      return [decision.invoiceId];
+    default:
+      return [];
+  }
 }
 
-/** The one place a match is decided: an invoice already marked paid is reported, never matched. */
+/**
+ * The one place a match is decided. An invoice already marked paid is reported, never matched. An
+ * invoice this job matched on an earlier run is reported separately, even when it is now marked
+ * paid: that match is wrong, this bank line is a duplicate, or the invoice was paid twice.
+ */
 function designate(
   transaction: BankTransaction,
   invoice: SupplierInvoice,
@@ -139,9 +151,9 @@ function designate(
   candidateIds: string[],
 ): MatchDecision {
   const designation = { transactionId: transaction.id, invoiceId: invoice.id, reason, candidateIds };
-  return invoice.isAwaitingPayment()
-    ? { outcome: 'matched', ...designation }
-    : { outcome: 'already_paid', ...designation };
+  if (invoice.matchedByThisJob) return { outcome: 'already_matched', ...designation };
+  if (!invoice.isAwaitingPayment()) return { outcome: 'already_paid', ...designation };
+  return { outcome: 'matched', ...designation };
 }
 
 function countBy(ids: string[]): Map<string, number> {
