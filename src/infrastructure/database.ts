@@ -27,6 +27,14 @@ export async function resetDatabase(pool: Pool): Promise<void> {
 async function runSqlFiles(pool: Pool, directory: string): Promise<void> {
   const files = fs.readdirSync(directory).filter((name) => name.endsWith('.sql')).sort();
   for (const file of files) {
-    await pool.query(fs.readFileSync(path.join(directory, file), 'utf8'));
+    await runSqlFile(pool, path.join(directory, file));
   }
+}
+
+/**
+ * Runs one SQL file as a single query. Through the pool, a connection the file leaves in a failed
+ * transaction is thrown away rather than reused.
+ */
+export async function runSqlFile(pool: Pool, file: string): Promise<void> {
+  await pool.query(fs.readFileSync(file, 'utf8'));
 }

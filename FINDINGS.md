@@ -140,8 +140,9 @@ The rules now live in a small domain model, `src/domain`:
 
 The use case (`src/application`) loads, decides and saves. Postgres sits behind a single
 repository port (`src/infrastructure`). The migration stores money as `numeric` and due dates as
-`date`, adds a unique index so that an invoice is matched once, and records `matched_at` and
-`match_source`.
+`date`, refusing to guess a due date not written YYYY-MM-DD (`05/08/2026` would become 8 May;
+blank ones become null), adds a unique index so that an invoice is matched once, and records
+`matched_at` and `match_source`.
 
 For each open transaction:
 
@@ -206,8 +207,10 @@ again. A lock per company comes next if runs overlap often. Matches written by t
 as they are: nothing tells them apart from manual ones, so they should be reviewed, not reverted
 blindly. That review comes before the migration: after one run of the old job on the seed, 12
 invoices are matched to two live transactions and the unique index refuses to build. The migration
-runs in one transaction, so it then changes nothing (with `psql`, set `ON_ERROR_STOP`, or it still
-exits with 0).
+runs in one transaction, so it then changes nothing; it is the same with a due date it refuses to
+guess (with `psql`, pass `-X -v ON_ERROR_STOP=1`, or it still exits with 0). Afterwards, whatever
+writes due dates must send YYYY-MM-DD: Postgres would read `05/08/2026` into the `date` column by
+its DateStyle, month first by default, without an error.
 
 **What I need from product.**
 
