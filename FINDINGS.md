@@ -174,33 +174,22 @@ timezone, and a second run matches nothing. The 13 scenarios and these counts ar
 integration tests on a real Postgres (Testcontainers, so `npm test` needs Docker).
 `npm start -- --dry-run` shows what a run would write.
 
-I found one bug in my own rules by reading every match whose label does not name its supplier. I
-first ruled an invoice out only when the label named another supplier in full, which let six wrong
-matches through: `VIR SEPA LEFEBVRE AVOCATS` paid a Kiloutou invoice because the supplier is
-called "Cabinet Lefebvre Avocats". One word of another supplier now rules an invoice out.
+I found these defects in my own rules by reading the job's matches on the seed, then by building
+cases to break the rules. Each is now pinned by a test.
 
-A second one came from review. Leaving `Paid` invoices out before counting candidates made a 54 €
-`CB ATLASSIAN` debit look like it had a single candidate, while four paid Atlassian invoices of
-54 € fell in its window. They now compete without ever being matched. That alone could hand an
-invoice to the other side of a conflict (no such case on the seed, a unit test shows it), hence
-the stricter rule 5.
-
-A third review showed that ruling an invoice out is not the safe side either. `PRLV SEPA OVH
-CLOUD`, with an OVHcloud and an OVH SAS invoice of the same amount, dropped OVHcloud (the label
-holds words of OVH SAS and Google Cloud) and matched OVH SAS; `PRLV SEPA ORANGE BUSINESS` did the
-same to Orange Business Services, and `PRLV SEPA OVH SAS F-2026-00117` dropped even the OVHcloud
-invoice it cites. Hence the doubt in rule 3. Apart from names split in two words, it can only turn
-the match of a transaction into an abstention, never change the invoice or how rule 5 checks it.
-A transaction that abstains no longer holds an invoice, though, which can settle a conflict it was
-part of, or one between others, as rule 5 says. On the seed, no match changes and 21 `PRLV SEPA
-OVH SAS` lines go from no candidate to ambiguous. The same review caught `ECH 13 05` citing invoice
-"13", hence the length and letters in rule 4; dropping such a citation can also leave a single
-real one, and a match.
-
-A fourth came from running the job twice. The invoices a run matched used to vanish from the next
-run, so a bank line left ambiguous between one of them and another invoice got the other one the
-next night, on evidence the first run had judged too weak. They now compete without ever being
-matched again: on the same data, running the job twice gives the same matches as running it once.
+- On the seed, `VIR SEPA LEFEBVRE AVOCATS` paid a Kiloutou invoice, one of six such wrong matches:
+  the supplier is "Cabinet Lefebvre Avocats", and only a full name ruled an invoice out. One word
+  now does (rule 3), and so does a name written as one word (`CB TOTALENERGIES STATION`).
+- On the seed, a 54 € `CB ATLASSIAN` debit looked like it had a single candidate, while four paid
+  Atlassian invoices of 54 € fell in its window. Paid invoices now compete (rule 2). Otherwise a
+  paid invoice could hand an open one to the other side of a conflict (a built case, none on the
+  seed), hence the stricter rule 5.
+- Ruling out is not the safe side either: `PRLV SEPA ORANGE BUSINESS` dropped an Orange Business
+  Services invoice and matched an Orange one, and on the seed `PRLV SEPA OVH SAS F-2026-00117`
+  dropped the OVHcloud invoice it cites. Hence the doubt (rule 3). On the seed, no match changes.
+- `ECH 13 05` cited invoice "13". Hence the length a number needs (rule 4).
+- Run twice, the job could match a line the first run had left ambiguous, because the invoices the
+  first run matched vanished from the next run. They now keep competing (rule 2).
 
 # Note
 
