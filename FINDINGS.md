@@ -52,7 +52,7 @@ None of the eligibility conditions are in the code:
 - 150 matches point to invoices already `Paid`. We cannot tell whether this transaction paid them
   or something else did (see the note at the end).
 
-**Consequence:** on this seed alone, at least 54 matches (incoming, deleted, cancelled) are wrong
+**Consequence:** on this seed alone, at least 52 matches (incoming, deleted, cancelled) are wrong
 by construction.
 
 ## 4. SQL injection, and a crash on an unknown SIREN
@@ -187,7 +187,10 @@ imported twice; those constraints need a data clean-up first, and the conflict r
 duplicate meanwhile. Concurrency is optimistic: a run that loses the race saves nothing and can run
 again. A lock per company comes next if runs overlap often. Matches written by the old job are left
 as they are: nothing tells them apart from manual ones, so they should be reviewed, not reverted
-blindly.
+blindly. That review comes before the migration: after one run of the old job on the seed, 12
+invoices are matched to two live transactions and the unique index refuses to build. The migration
+runs in one transaction, so it then changes nothing (with `psql`, set `ON_ERROR_STOP`, or it still
+exits with 0).
 
 **What I need from product.**
 

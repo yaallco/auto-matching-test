@@ -1,3 +1,8 @@
+-- All or nothing. pg already runs this file as one transaction; begin/commit makes psql do the
+-- same. On a database the old job has run on, the unique index below fails on the invoices it
+-- matched twice, and nothing else must be left half applied.
+begin;
+
 -- Exact money. Going through float8 keeps every digit float4 had before rounding to the cent.
 alter table transaction
   alter column amount type numeric(12, 2) using round(amount::float8::numeric, 2);
@@ -23,3 +28,5 @@ alter table transaction
 create index account_company_id_idx on account (company_id);
 create index transaction_account_id_idx on transaction (account_id);
 create index buying_invoice_company_id_idx on buying_invoice (company_id);
+
+commit;
