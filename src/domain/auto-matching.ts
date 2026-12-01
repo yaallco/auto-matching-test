@@ -19,9 +19,8 @@ export type MatchOutcome = MatchDecision['outcome'];
  * invoice, it abstains: a wrong match is worse than no match. The closest due date is never
  * evidence, since recurring invoices share the same amount every month.
  *
- * Supplier names only rule candidates out. What remains belongs to the supplier the label is
- * about, or the label is about no known supplier, so a name can never pick one invoice among
- * several.
+ * Supplier names only rule candidates out or leave them in doubt, so a name can never pick one
+ * invoice among several.
  */
 export function decide(
   transaction: BankTransaction,
@@ -31,21 +30,40 @@ export function decide(
   const transactionId = transaction.id;
   if (!transaction.isOutgoing()) return { outcome: 'skipped', transactionId, reason: 'incoming' };
 
-  const candidates = invoices
-    .filter((invoice) => invoice.couldBePaidBy(transaction))
-    .filter((invoice) => !labelNamesAnotherSupplier(transaction, invoice, supplierNames));
-  const candidateIds = candidates.map((invoice) => invoice.id);
+  const verdicts = new Map<SupplierInvoice, NameVerdict>();
+  for (const invoice of invoices) {
+    if (!invoice.couldBePaidBy(transaction)) continue;
+    const verdict = nameVerdict(transaction, invoice, supplierNames);
+    if (verdict !== 'out') verdicts.set(invoice, verdict);
+  }
+  const candidateIds = [...verdicts.keys()].map((invoice) => invoice.id);
 
   // Not decided yet, but it may turn out to be the payment of one of these invoices.
   if (!transaction.isBooked()) return { outcome: 'skipped', transactionId, reason: 'not_booked', candidateIds };
 
-  if (candidates.length === 0) return { outcome: 'no_candidate', transactionId };
-  if (candidates.length === 1) return designate(transaction, candidates[0], 'only_candidate', candidateIds);
+  if (verdicts.size === 0) return { outcome: 'no_candidate', transactionId };
 
+  const designation = designatedAmong(verdicts, transaction);
+  if (!designation) return { outcome: 'ambiguous', transactionId, candidateIds };
+  return designate(transaction, designation.invoice, designation.reason, candidateIds);
+}
+
+/**
+ * The only candidate, or the only one whose number the label cites. A candidate left in doubt
+ * competes, but is never the one. Nor does it change how other transactions may contest the match:
+ * the only candidate the label is sure of still counts as an only candidate.
+ */
+function designatedAmong(
+  verdicts: Map<SupplierInvoice, NameVerdict>,
+  transaction: BankTransaction,
+): { invoice: SupplierInvoice; reason: MatchReason } | undefined {
+  const candidates = [...verdicts.keys()];
   const cited = candidates.filter((invoice) => transaction.label.citesInvoiceNumber(invoice.invoiceNumber));
-  if (cited.length === 1) return designate(transaction, cited[0], 'invoice_number_in_label', candidateIds);
+  const designated = candidates.length === 1 ? candidates[0] : cited.length === 1 ? cited[0] : undefined;
+  if (!designated || verdicts.get(designated) === 'doubt') return undefined;
 
-  return { outcome: 'ambiguous', transactionId, candidateIds };
+  const sure = candidates.filter((invoice) => verdicts.get(invoice) === 'in');
+  return { invoice: designated, reason: sure.length === 1 ? 'only_candidate' : 'invoice_number_in_label' };
 }
 
 /**
@@ -75,22 +93,26 @@ export function matchTransactions(
   });
 }
 
+type NameVerdict = 'in' | 'doubt' | 'out';
+
 /**
- * "PRLV SEPA HISCOX" cannot pay an Allianz invoice, even when it is the only one with that amount.
- * One word of another supplier is enough to rule the invoice out ("CB METRO PARIS NANTERRE" is
- * about "Metro Cash & Carry"), unless the label fully names the supplier of this invoice. In
- * doubt this abstains, which is the cheap mistake.
+ * What the label says about the supplier of an invoice. "PRLV SEPA HISCOX" cannot pay an Allianz
+ * invoice, even when it is the only one with that amount: one word of another supplier, and none
+ * of this one, rules the invoice out ("CB METRO PARIS NANTERRE" is about Metro Cash & Carry).
+ *
+ * Ruling out is not always the safe side: it can leave a wrong invoice alone. So when the label
+ * mentions another supplier but might also mean this one, the invoice stays in doubt: "PRLV SEPA
+ * ORANGE BUSINESS" may be a cut "Orange Business Services", "PRLV SEPA OVH SAS" may be OVHcloud,
+ * and a label citing the number of the invoice may mean it whatever name it gives. The invoice
+ * competes, the way an invoice already paid does, so that no other is left alone, but it is never
+ * matched.
  */
-function labelNamesAnotherSupplier(
-  transaction: BankTransaction,
-  invoice: SupplierInvoice,
-  supplierNames: string[],
-): boolean {
+function nameVerdict(transaction: BankTransaction, invoice: SupplierInvoice, supplierNames: string[]): NameVerdict {
   const { label } = transaction;
-  return (
-    !label.namesSupplier(invoice.supplierName) &&
-    supplierNames.some((name) => name !== invoice.supplierName && label.mentionsSupplier(name))
-  );
+  if (label.namesSupplier(invoice.supplierName)) return 'in';
+  if (!supplierNames.some((name) => name !== invoice.supplierName && label.mentionsSupplier(name))) return 'in';
+  const mightMeanIt = label.mightMeanSupplier(invoice.supplierName) || label.citesInvoiceNumber(invoice.invoiceNumber);
+  return mightMeanIt ? 'doubt' : 'out';
 }
 
 /**

@@ -149,16 +149,21 @@ For each open transaction:
 2. keep the invoices that could be paid by it: status `ToPay`, `Pending` or `Paid`, same total to
    the cent, due date from 3 days before to 30 days after. A `Paid` invoice with no bank line
    stays in, since this transaction may be what paid it;
-3. rule out an invoice when the label mentions another known supplier and does not fully name the
-   invoice's own;
+3. rule out an invoice when the label mentions another known supplier and nothing that could mean
+   the invoice's own. When it could mean both, the invoice stays in doubt: it competes but is never
+   matched. Part of the name is enough (`ORANGE BUSINESS` could be Orange Business Services, `OVH
+   SAS` could be OVHcloud), and so is the invoice number. A name split in two words counts in full
+   (`OVH CLOUD` names OVHcloud);
 4. one invoice left, or exactly one whose number the label cites: that is the one. Otherwise
-   abstain. If it is already `Paid`, report it and write nothing;
+   abstain. A number counts as cited only with 6 characters or more mixing letters and digits, or
+   without letters 9 digits or more, since a day, a word or a date such as `12/05/2026` can turn up
+   in a label by chance. If the invoice is already `Paid`, report it and write nothing;
 5. being the only candidate is not enough when another open transaction, booked or not, could
    have paid the same invoice, unless that one alone is tied to another invoice; an invoice given to
    two transactions goes to neither.
 
 On the seed: 243 matches (231 single candidates, 12 cited invoice numbers), 104 transactions
-pointing to an invoice already paid, 155 ambiguous, 2 conflicts (the rent line imported twice), 479
+pointing to an invoice already paid, 176 ambiguous, 2 conflicts (the rent line imported twice), 458
 without a candidate and 204 skipped (152 incoming, 52 pending). That is half the matches of the old
 job, on purpose. The run takes under a second instead of 38 s, gives the same result in every
 timezone, and a second run matches nothing. The 13 scenarios and these counts are pinned by
@@ -175,6 +180,18 @@ A second one came from review. Leaving `Paid` invoices out before counting candi
 54 € fell in its window. They now compete without ever being matched. That alone could hand an
 invoice to the other side of a conflict (no such case on the seed, a unit test shows it), hence
 the stricter rule 5.
+
+A third review showed that ruling an invoice out is not the safe side either. `PRLV SEPA OVH
+CLOUD`, with an OVHcloud and an OVH SAS invoice of the same amount, dropped OVHcloud (the label
+holds words of OVH SAS and Google Cloud) and matched OVH SAS; `PRLV SEPA ORANGE BUSINESS` did the
+same to Orange Business Services, and `PRLV SEPA OVH SAS F-2026-00117` dropped even the OVHcloud
+invoice it cites. Hence the doubt in rule 3. Apart from names split in two words, it can only turn
+the match of a transaction into an abstention, never change the invoice or how rule 5 checks it.
+A transaction that abstains no longer holds an invoice, though, which can settle a conflict it was
+part of, or one between others, as rule 5 says. On the seed, no match changes and 21 `PRLV SEPA
+OVH SAS` lines go from no candidate to ambiguous. The same review caught `ECH 13 05` citing invoice
+"13", hence the length and letters in rule 4; dropping such a citation can also leave a single
+real one, and a match.
 
 # Note
 
@@ -199,18 +216,22 @@ exits with 0).
   report counts 104 transactions that point to exactly one of them, and 26 of those labels cite its
   number (`VIR TRANSGOURMET F-2026-00007`). This decision moves the most matches.
 - Pending bank lines: wait until they are booked, as now, or match them early?
-- 154 of the 155 ambiguous cases are recurring invoices from one supplier, with 11 candidates at
-  the median, paid ones included. Is "the oldest unpaid invoice" acceptable for subscriptions, or
-  must a person choose?
+- 175 of the 176 ambiguous cases have candidates from a single supplier, mostly recurring
+  invoices, with 11 candidates at the median, paid ones included. Is "the oldest unpaid invoice"
+  acceptable for subscriptions, or must a person choose?
 - Invoices without a due date: is there another date, such as the issue date, we can trust?
 - The −3/+30 window should be checked against real confirmed matches; direct debits are often
-  taken before the due date.
+  taken before the due date. So should the length a cited invoice number needs.
 
 **What I would build next.**
 
 1. A review queue: store ambiguous decisions with their candidates so the customer confirms in one
    click. It turns abstentions into quick manual work and gives us labelled data.
 2. Stronger evidence than label text: the creditor identifier of SEPA direct debits, the IBAN of
-   transfers, and supplier aliases learnt from confirmed matches.
+   transfers, and supplier aliases learnt from confirmed matches. On the seed, 21 lines say `PRLV
+   SEPA OVH SAS` while every open invoice of their amount is from OVHcloud: they stay ambiguous
+   until something says the two names are one company. The other way round, `PRLV SEPA OVHCLOUD`
+   still rules out an OVH SAS invoice: doubting SFR on `VIR TRANSFERT SFRI SARL` would cost e04 its
+   match.
 3. Precision per rule, measured on the matches customers undo, before relaxing any rule.
 4. Matching triggered when a bank line or an invoice arrives, instead of a batch over everything.

@@ -73,6 +73,86 @@ describe('decide', () => {
     expect(decide(transaction, invoices, SUPPLIERS)).toMatchObject({ outcome: 'matched', invoiceId: 'sfri' });
   });
 
+  it('abstains when the label names two suppliers, one written in two words', () => {
+    const invoices = [
+      anInvoice({ id: 'ovhcloud', supplierName: 'OVHcloud', dueDate: '2026-05-11' }),
+      anInvoice({ id: 'ovh-sas', supplierName: 'OVH SAS', dueDate: '2026-05-12' }),
+    ];
+    const suppliers = [...SUPPLIERS, 'OVHcloud', 'OVH SAS', 'Google Cloud'];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA OVH CLOUD' }), invoices, suppliers);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['ovhcloud', 'ovh-sas'] });
+  });
+
+  it('matches a supplier the label writes in two words', () => {
+    const ovhcloud = anInvoice({ id: 'ovhcloud', supplierName: 'OVHcloud' });
+    const suppliers = [...SUPPLIERS, 'OVHcloud', 'OVH SAS', 'Google Cloud'];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA OVH CLOUD' }), [ovhcloud], suppliers);
+
+    expect(decision).toMatchObject({ outcome: 'matched', invoiceId: 'ovhcloud' });
+  });
+
+  it('keeps in the running an invoice whose supplier the label partly names next to another one', () => {
+    const invoices = [
+      anInvoice({ id: 'orange', supplierName: 'Orange', dueDate: '2026-05-11' }),
+      anInvoice({ id: 'obs', supplierName: 'Orange Business Services', dueDate: '2026-05-12' }),
+    ];
+    const suppliers = [...SUPPLIERS, 'Orange Business Services'];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA ORANGE BUSINESS' }), invoices, suppliers);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['orange', 'obs'] });
+  });
+
+  it('never matches an invoice whose supplier the label partly names next to another one', () => {
+    const martin = anInvoice({ id: 'martin', supplierName: 'Cabinet Martin' });
+    const suppliers = [...SUPPLIERS, 'Cabinet Martin', 'Cabinet Bernard Conseil'];
+    const decision = decide(aTransaction({ label: 'VIR CABINET DUPONT' }), [martin], suppliers);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['martin'] });
+  });
+
+  it('keeps in the running an invoice whose supplier name begins with a word of the label', () => {
+    const invoices = [
+      anInvoice({ id: 'ovhcloud', supplierName: 'OVHcloud', dueDate: '2026-05-11' }),
+      anInvoice({ id: 'ovh-sas', supplierName: 'OVH SAS', dueDate: '2026-05-12' }),
+    ];
+    const suppliers = [...SUPPLIERS, 'OVHcloud', 'OVH SAS'];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA OVH SAS' }), invoices, suppliers);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['ovhcloud', 'ovh-sas'] });
+  });
+
+  it('abstains when the label names one supplier but cites the invoice of another', () => {
+    const invoices = [
+      anInvoice({ id: 'hiscox', supplierName: 'Hiscox', invoiceNumber: 'H-2026-0041' }),
+      anInvoice({ id: 'allianz', supplierName: 'Allianz', invoiceNumber: 'A-2026-0042', dueDate: '2026-05-12' }),
+    ];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA HISCOX A-2026-0042' }), invoices, SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['hiscox', 'allianz'] });
+  });
+
+  it('never matches an invoice left in doubt, even when the label cites it', () => {
+    const invoices = [
+      anInvoice({ id: 'orange', supplierName: 'Orange' }),
+      anInvoice({ id: 'obs', supplierName: 'Orange Business Services', invoiceNumber: 'OBS-2026-001', dueDate: '2026-05-12' }),
+    ];
+    const suppliers = [...SUPPLIERS, 'Orange Business Services'];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA ORANGE BUSINESS OBS-2026-001' }), invoices, suppliers);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['orange', 'obs'] });
+  });
+
+  it('does not take a number that turns up in the label by chance as a citation', () => {
+    const invoices = [
+      anInvoice({ id: 'inv-12', invoiceNumber: '12' }),
+      anInvoice({ id: 'inv-13', invoiceNumber: '13', dueDate: '2026-05-20' }),
+    ];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA ORANGE ECH 13 05' }), invoices, SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['inv-12', 'inv-13'] });
+  });
+
   it('does not let an empty invoice number win', () => {
     const invoices = [
       anInvoice({ id: 'sage', supplierName: 'Sage SAS', invoiceNumber: 'SG-2026-0127' }),
@@ -190,6 +270,22 @@ describe('matchTransactions', () => {
       { outcome: 'conflict', transactionId: 'booked', invoiceId: 'rent' },
       { outcome: 'skipped', transactionId: 'pending', reason: 'not_booked' },
     ]);
+  });
+
+  it('does not let an invoice left in doubt weaken the claim of the only sure one', () => {
+    // Amazon Business shares "business" with the label, so it stays in doubt. The label cites the
+    // Orange invoice, yet Orange is still the only sure candidate, and the pending line could have paid it.
+    const transactions = [
+      aTransaction({ id: 'booked', label: 'PRLV SEPA ORANGE BUSINESS F-2026-00016' }),
+      aTransaction({ id: 'pending', label: 'PRLV SEPA ORANGE', status: 'Pending' }),
+    ];
+    const invoices = [
+      anInvoice({ id: 'orange', invoiceNumber: 'F-2026-00016' }),
+      anInvoice({ id: 'amazon', supplierName: 'Amazon Business', invoiceNumber: 'AMZ-2026-001', dueDate: '2026-05-12' }),
+    ];
+    const decisions = matchTransactions(transactions, invoices, [...SUPPLIERS, 'Amazon Business']);
+
+    expect(decisions[0]).toEqual({ outcome: 'conflict', transactionId: 'booked', invoiceId: 'orange' });
   });
 
   it('lets a transaction tied to an invoice by its label claim that invoice only', () => {

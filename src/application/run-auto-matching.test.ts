@@ -72,7 +72,7 @@ describe('runAutoMatching against the seed', () => {
     expect(report).toEqual({
       dryRun: true,
       transactions: 1187,
-      outcomes: { matched: 243, already_paid: 104, ambiguous: 155, conflict: 2, no_candidate: 479, skipped: 204 },
+      outcomes: { matched: 243, already_paid: 104, ambiguous: 176, conflict: 2, no_candidate: 458, skipped: 204 },
     });
   });
 
