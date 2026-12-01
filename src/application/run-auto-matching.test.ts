@@ -66,6 +66,26 @@ describe('runAutoMatching against the seed', () => {
     expect(actual).toEqual(expected);
   });
 
+  it('reports how every open transaction of the seed is settled', async () => {
+    const report = await runAutoMatching(repository, { siren: SIREN, dryRun: true });
+
+    expect(report).toEqual({
+      dryRun: true,
+      transactions: 1187,
+      outcomes: { matched: 243, already_paid: 104, ambiguous: 155, conflict: 2, no_candidate: 479, skipped: 204 },
+    });
+  });
+
+  it('reports invoices already marked paid and never matches them', async () => {
+    const atlassian = '10000000-0000-4000-8000-00000000017a';
+    const open = (await repository.loadOpenItems(SIREN))!;
+    const decisions = matchTransactions(open.transactions, open.invoices, open.supplierNames);
+    const outcomeOf = (transactionId: string) => decisions.find((d) => d.transactionId === transactionId)?.outcome;
+
+    expect(outcomeOf(id('e0000008', 1))).toBe('already_paid'); // the Adobe invoice is marked Paid
+    expect(outcomeOf(atlassian)).toBe('ambiguous'); // four paid Atlassian invoices of 54.00 compete
+  });
+
   it('only writes matches that follow the rules, one transaction per invoice', async () => {
     await runAutoMatching(repository, { siren: SIREN });
 

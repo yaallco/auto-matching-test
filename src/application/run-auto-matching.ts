@@ -36,7 +36,14 @@ export async function runAutoMatching(
 }
 
 function countOutcomes(decisions: MatchDecision[]): Record<MatchOutcome, number> {
-  const outcomes: Record<MatchOutcome, number> = { matched: 0, ambiguous: 0, conflict: 0, no_candidate: 0, skipped: 0 };
+  const outcomes: Record<MatchOutcome, number> = {
+    matched: 0,
+    already_paid: 0,
+    ambiguous: 0,
+    conflict: 0,
+    no_candidate: 0,
+    skipped: 0,
+  };
   for (const decision of decisions) {
     outcomes[decision.outcome]++;
   }

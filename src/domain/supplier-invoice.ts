@@ -2,11 +2,15 @@ import { BankTransaction } from './bank-transaction';
 import { CalendarDate } from './calendar-date';
 import { Money } from './money';
 
+/** Statuses of an invoice still owed: the only ones a match is ever written for. */
+const AWAITING_PAYMENT = ['ToPay', 'Pending'];
+
 /**
- * Statuses of an invoice still waiting to be paid. 'Paid' is left out on purpose: we cannot tell
- * whether this transaction paid it or something else did, and a wrong match is worse than none.
+ * A paid invoice with no bank line attached was paid somehow, maybe by this very transaction. We
+ * cannot tell, so it is never matched, but it still competes with the open invoices: it can make a
+ * decision ambiguous. A cancelled invoice is owed by no one and does not compete.
  */
-const PAYABLE_STATUSES = ['ToPay', 'Pending'];
+const MAY_BE_PAID_BY_A_TRANSACTION = [...AWAITING_PAYMENT, 'Paid'];
 
 /** The due date must fall between 3 days before and 30 days after the transaction date. */
 const DAYS_BEFORE_TRANSACTION = 3;
@@ -37,13 +41,17 @@ export class SupplierInvoice {
     this.status = props.status;
   }
 
-  /** The rule of the job: right status, same amount to the cent, due date in the window. */
+  /** The rule of the job: owed or paid, same amount to the cent, due date in the window. */
   couldBePaidBy(transaction: BankTransaction): boolean {
-    return this.isPayable() && this.total.equals(transaction.amount.abs()) && this.isDueAround(transaction.date);
+    return (
+      MAY_BE_PAID_BY_A_TRANSACTION.includes(this.status) &&
+      this.total.equals(transaction.amount.abs()) &&
+      this.isDueAround(transaction.date)
+    );
   }
 
-  private isPayable(): boolean {
-    return PAYABLE_STATUSES.includes(this.status);
+  isAwaitingPayment(): boolean {
+    return AWAITING_PAYMENT.includes(this.status);
   }
 
   private isDueAround(date: CalendarDate): boolean {

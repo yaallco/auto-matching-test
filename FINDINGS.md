@@ -134,8 +134,8 @@ The rules now live in a small domain model, `src/domain`:
 
 - value objects for money (`Money`, integer cents), days (`CalendarDate`, no time, no timezone)
   and bank labels (`BankLabel`, compared word by word);
-- two entities whose methods carry the rules: `SupplierInvoice.couldBePaidBy(transaction)` and
-  `BankTransaction.isOutgoing()` / `isBooked()`;
+- two entities whose methods carry the rules: `SupplierInvoice.couldBePaidBy(transaction)` /
+  `isAwaitingPayment()` and `BankTransaction.isOutgoing()` / `isBooked()`;
 - one domain service, `auto-matching.ts`, which decides and keeps one transaction per invoice.
 
 The use case (`src/application`) loads, decides and saves. Postgres sits behind a single
@@ -146,19 +146,23 @@ repository port (`src/infrastructure`). The migration stores money as `numeric` 
 For each open transaction:
 
 1. skip incoming money and bank lines not booked yet;
-2. keep the invoices that could be paid by it: status `ToPay` or `Pending`, same total to the
-   cent, due date from 3 days before to 30 days after;
+2. keep the invoices that could be paid by it: status `ToPay`, `Pending` or `Paid`, same total to
+   the cent, due date from 3 days before to 30 days after. A `Paid` invoice with no bank line
+   stays in, since this transaction may be what paid it;
 3. rule out an invoice when the label mentions another known supplier and does not fully name the
    invoice's own;
-4. one invoice left: match it. Several: match only if the label cites exactly one of their
-   numbers. Otherwise abstain;
-5. when two transactions claim the same invoice, neither gets it.
+4. one invoice left, or exactly one whose number the label cites: that is the one. Otherwise
+   abstain. If it is already `Paid`, report it and write nothing;
+5. being the only candidate is not enough when another open transaction, booked or not, could
+   have paid the same invoice, unless that one alone is tied to another invoice; an invoice given to
+   two transactions goes to neither.
 
-On the seed: 244 matches (232 single candidates, 12 cited invoice numbers), 158 ambiguous, 2
-conflicts (the rent line imported twice), 579 without a candidate and 204 skipped (152 incoming,
-52 pending). That is half the matches of the old job, on purpose. The run takes 0.6 s instead of
-38 s, gives the same result in every timezone, and a second run matches nothing. The 13 scenarios
-are pinned by an integration test on a real Postgres (Testcontainers, so `npm test` needs Docker).
+On the seed: 243 matches (231 single candidates, 12 cited invoice numbers), 104 transactions
+pointing to an invoice already paid, 155 ambiguous, 2 conflicts (the rent line imported twice), 479
+without a candidate and 204 skipped (152 incoming, 52 pending). That is half the matches of the old
+job, on purpose. The run takes under a second instead of 38 s, gives the same result in every
+timezone, and a second run matches nothing. The 13 scenarios and these counts are pinned by
+integration tests on a real Postgres (Testcontainers, so `npm test` needs Docker).
 `npm start -- --dry-run` shows what a run would write.
 
 I found one bug in my own rules by reading every match whose label does not name its supplier. I
@@ -166,25 +170,35 @@ first ruled an invoice out only when the label named another supplier in full, w
 matches through: `VIR SEPA LEFEBVRE AVOCATS` paid a Kiloutou invoice because the supplier is
 called "Cabinet Lefebvre Avocats". One word of another supplier now rules an invoice out.
 
+A second one came from review. Leaving `Paid` invoices out before counting candidates made a 54 €
+`CB ATLASSIAN` debit look like it had a single candidate, while four paid Atlassian invoices of
+54 € fell in its window. They now compete without ever being matched. That alone could hand an
+invoice to the other side of a conflict (no such case on the seed, a unit test shows it), hence
+the stricter rule 5.
+
 # Note
 
-**Left undone on purpose.** One transaction pays one invoice of the same amount: partial
-payments, one transfer for several invoices, bank fees, foreign currencies and credit notes are
-out. There are no foreign keys and no uniqueness on `(account_id, remote_id)`, because the seed
-itself holds an orphan transaction and a bank line imported twice; those constraints need a data
-clean-up first, and the conflict rule covers the duplicate meanwhile. Concurrency is optimistic: a
-run that loses the race saves nothing and can run again. A lock per company comes next if runs
-overlap often. Matches written by the old job are left as they are: nothing tells them apart from
-manual ones, so they should be reviewed, not reverted blindly.
+**Left undone on purpose.** One transaction pays one invoice of the same amount: partial payments,
+one transfer for several invoices, bank fees, foreign currencies and credit notes are out. Rule 5
+only sees the bank lines present at run time: a line that arrives later, up to 3 days after the due
+date, cannot contest a match already written. There are no foreign keys and no uniqueness on
+`(account_id, remote_id)`, because the seed itself holds an orphan transaction and a bank line
+imported twice; those constraints need a data clean-up first, and the conflict rule covers the
+duplicate meanwhile. Concurrency is optimistic: a run that loses the race saves nothing and can run
+again. A lock per company comes next if runs overlap often. Matches written by the old job are left
+as they are: nothing tells them apart from manual ones, so they should be reviewed, not reverted
+blindly.
 
 **What I need from product.**
 
-- `Paid` invoices: settled some other way, or marked paid by the customer before the bank line
-  arrived? I excluded them, but the seed has real pairs among them (`VIR TRANSGOURMET
-  F-2026-00007` and the `Paid` invoice F-2026-00007). This decision moves the most matches.
+- `Paid` invoices with no bank line: settled some other way, or marked paid by the customer
+  before the bank line arrived? I never match them, but they compete with open invoices. The
+  report counts 104 transactions that point to exactly one of them, and 26 of those labels cite its
+  number (`VIR TRANSGOURMET F-2026-00007`). This decision moves the most matches.
 - Pending bank lines: wait until they are booked, as now, or match them early?
-- 157 of the 158 ambiguous cases are recurring invoices from one supplier, with 8 candidates at
-  the median. Is "the oldest unpaid invoice" acceptable for subscriptions, or must a person choose?
+- 154 of the 155 ambiguous cases are recurring invoices from one supplier, with 11 candidates at
+  the median, paid ones included. Is "the oldest unpaid invoice" acceptable for subscriptions, or
+  must a person choose?
 - Invoices without a due date: is there another date, such as the issue date, we can trust?
 - The −3/+30 window should be checked against real confirmed matches; direct debits are often
   taken before the due date.

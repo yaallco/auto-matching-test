@@ -113,6 +113,39 @@ describe('decide', () => {
 
     expect(decision).toMatchObject({ outcome: 'ambiguous' });
   });
+
+  it('reports an invoice already marked paid instead of matching it', () => {
+    const decision = decide(aTransaction(), [anInvoice({ id: 'paid', status: 'Paid' })], SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'already_paid', invoiceId: 'paid', reason: 'only_candidate' });
+  });
+
+  it('abstains when an invoice already marked paid could be the one the transaction paid', () => {
+    const invoices = [
+      anInvoice({ id: 'open', dueDate: '2026-05-30' }),
+      anInvoice({ id: 'paid', status: 'Paid', dueDate: '2026-05-09' }),
+    ];
+    const decision = decide(aTransaction({ label: 'CB ORANGE' }), invoices, SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['open', 'paid'] });
+  });
+
+  it('reports a cited invoice already marked paid instead of matching another one', () => {
+    const invoices = [
+      anInvoice({ id: 'open', invoiceNumber: 'F-2026-00008' }),
+      anInvoice({ id: 'paid', invoiceNumber: 'F-2026-00007', status: 'Paid', dueDate: '2026-05-09' }),
+    ];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA ORANGE SA F-2026-00007' }), invoices, SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'already_paid', invoiceId: 'paid', reason: 'invoice_number_in_label' });
+  });
+
+  it('does not let a cancelled invoice compete', () => {
+    const invoices = [anInvoice({ id: 'open' }), anInvoice({ id: 'cancelled', status: 'Cancelled' })];
+    const decision = decide(aTransaction(), invoices, SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'matched', invoiceId: 'open', reason: 'only_candidate' });
+  });
 });
 
 describe('matchTransactions', () => {
@@ -128,6 +161,114 @@ describe('matchTransactions', () => {
       { outcome: 'conflict', transactionId: 'tx-1', invoiceId: 'rent' },
       { outcome: 'conflict', transactionId: 'tx-2', invoiceId: 'rent' },
       { outcome: 'no_candidate', transactionId: 'tx-3' },
+    ]);
+  });
+
+  it('does not give an only candidate away when another transaction could have paid it', () => {
+    const may = anInvoice({ id: 'may', dueDate: '2026-05-10' });
+    const aprilPaid = anInvoice({ id: 'april', status: 'Paid', dueDate: '2026-04-08' });
+    const decisions = matchTransactions(
+      [aTransaction({ id: 'tx-apr', date: '2026-04-10' }), aTransaction({ id: 'tx-may', date: '2026-05-08' })],
+      [may, aprilPaid],
+      SUPPLIERS,
+    );
+
+    expect(decisions).toMatchObject([
+      { outcome: 'ambiguous', transactionId: 'tx-apr', candidateIds: ['may', 'april'] },
+      { outcome: 'conflict', transactionId: 'tx-may', invoiceId: 'may' },
+    ]);
+  });
+
+  it('counts a bank line not booked yet as a transaction that could have paid the invoice', () => {
+    const decisions = matchTransactions(
+      [aTransaction({ id: 'booked' }), aTransaction({ id: 'pending', status: 'Pending' })],
+      [anInvoice({ id: 'rent' })],
+      SUPPLIERS,
+    );
+
+    expect(decisions).toMatchObject([
+      { outcome: 'conflict', transactionId: 'booked', invoiceId: 'rent' },
+      { outcome: 'skipped', transactionId: 'pending', reason: 'not_booked' },
+    ]);
+  });
+
+  it('lets a transaction tied to an invoice by its label claim that invoice only', () => {
+    const invoices = [
+      anInvoice({ id: 'x', invoiceNumber: 'F-2026-00001', dueDate: '2026-06-05' }),
+      anInvoice({ id: 'y', invoiceNumber: 'F-2026-00002', dueDate: '2026-05-10' }),
+      anInvoice({ id: 'paid', invoiceNumber: 'F-2026-00003', status: 'Paid', dueDate: '2026-05-09' }),
+    ];
+    const decisions = matchTransactions(
+      [
+        aTransaction({ id: 'cites-y', label: 'PRLV SEPA ORANGE SA F-2026-00002' }),
+        aTransaction({ id: 'cites-paid', label: 'PRLV SEPA ORANGE SA F-2026-00003' }),
+        aTransaction({ id: 'only-x', date: '2026-06-05' }),
+      ],
+      invoices,
+      SUPPLIERS,
+    );
+
+    expect(decisions).toMatchObject([
+      { outcome: 'matched', transactionId: 'cites-y', invoiceId: 'y' },
+      { outcome: 'already_paid', transactionId: 'cites-paid', invoiceId: 'paid' },
+      { outcome: 'matched', transactionId: 'only-x', invoiceId: 'x', reason: 'only_candidate' },
+    ]);
+  });
+
+  it.each(['ToPay', 'Paid'])('does not count a tie to a %s invoice that two labels cite', (status) => {
+    const invoices = [
+      anInvoice({ id: 'x', invoiceNumber: 'F-2026-00001', dueDate: '2026-06-05' }),
+      anInvoice({ id: 'y', invoiceNumber: 'F-2026-00002', dueDate: '2026-05-10', status }),
+    ];
+    const decisions = matchTransactions(
+      [
+        aTransaction({ id: 'cites-y', label: 'PRLV SEPA ORANGE SA F-2026-00002' }),
+        aTransaction({ id: 'cites-y-too', label: 'VIR ORANGE F-2026-00002' }),
+        aTransaction({ id: 'only-x', date: '2026-06-05' }),
+      ],
+      invoices,
+      SUPPLIERS,
+    );
+
+    expect(decisions[2]).toEqual({ outcome: 'conflict', transactionId: 'only-x', invoiceId: 'x' });
+  });
+
+  it('gives a cited invoice to no one when another transaction is given it too', () => {
+    const invoices = [
+      anInvoice({ id: 'cited', invoiceNumber: 'F-2026-00016' }),
+      anInvoice({ id: 'other', invoiceNumber: 'F-2026-00017', dueDate: '2026-05-20' }),
+    ];
+    const decisions = matchTransactions(
+      [
+        aTransaction({ id: 'cites', label: 'PRLV SEPA ORANGE SA F-2026-00016' }),
+        aTransaction({ id: 'only', date: '2026-04-15' }),
+        aTransaction({ id: 'cites-too', label: 'VIR ORANGE F-2026-00016', amount: '-120.00' }),
+      ],
+      invoices,
+      SUPPLIERS,
+    );
+
+    expect(decisions).toEqual([
+      { outcome: 'conflict', transactionId: 'cites', invoiceId: 'cited' },
+      { outcome: 'conflict', transactionId: 'only', invoiceId: 'cited' },
+      { outcome: 'conflict', transactionId: 'cites-too', invoiceId: 'cited' },
+    ]);
+  });
+
+  it('still gives a cited invoice when another transaction could have paid it', () => {
+    const invoices = [
+      anInvoice({ id: 'cited', invoiceNumber: 'F-2026-00016' }),
+      anInvoice({ id: 'other', invoiceNumber: 'F-2026-00017', dueDate: '2026-05-20' }),
+    ];
+    const decisions = matchTransactions(
+      [aTransaction({ id: 'tx-1', label: 'PRLV SEPA ORANGE SA F-2026-00016' }), aTransaction({ id: 'tx-2' })],
+      invoices,
+      SUPPLIERS,
+    );
+
+    expect(decisions).toMatchObject([
+      { outcome: 'matched', transactionId: 'tx-1', invoiceId: 'cited' },
+      { outcome: 'ambiguous', transactionId: 'tx-2' },
     ]);
   });
 });

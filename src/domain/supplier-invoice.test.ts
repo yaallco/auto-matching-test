@@ -24,12 +24,24 @@ describe('SupplierInvoice.couldBePaidBy', () => {
     expect(anInvoice({ dueDate: null }).couldBePaidBy(transaction)).toBe(false);
   });
 
+  // A paid invoice with no bank line attached may have been paid by this very transaction.
+  it.each([
+    ['ToPay', true],
+    ['Pending', true],
+    ['Paid', true],
+    ['Cancelled', false],
+  ])('status %s: %s', (status, expected) => {
+    expect(anInvoice({ status, dueDate: '2026-03-29' }).couldBePaidBy(transaction)).toBe(expected);
+  });
+});
+
+describe('SupplierInvoice.isAwaitingPayment', () => {
   it.each([
     ['ToPay', true],
     ['Pending', true],
     ['Paid', false],
     ['Cancelled', false],
   ])('status %s: %s', (status, expected) => {
-    expect(anInvoice({ status, dueDate: '2026-03-29' }).couldBePaidBy(transaction)).toBe(expected);
+    expect(anInvoice({ status }).isAwaitingPayment()).toBe(expected);
   });
 });
