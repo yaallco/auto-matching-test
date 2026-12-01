@@ -31,6 +31,24 @@ describe('decide', () => {
     expect(decision).toMatchObject({ outcome: 'no_candidate' });
   });
 
+  it('refuses the only candidate when the label mentions another supplier, even partly', () => {
+    const securitas = anInvoice({ supplierName: 'Securitas' });
+    const transaction = aTransaction({ label: 'CB METRO PARIS NANTERRE' });
+
+    expect(decide(transaction, [securitas], [...SUPPLIERS, 'Securitas', 'Metro Cash & Carry'])).toMatchObject({
+      outcome: 'no_candidate',
+    });
+  });
+
+  it('keeps the only candidate when the label mentions its own supplier, even partly', () => {
+    const metro = anInvoice({ supplierName: 'Metro Cash & Carry' });
+    const transaction = aTransaction({ label: 'CB METRO PARIS NANTERRE' });
+
+    expect(decide(transaction, [metro], [...SUPPLIERS, 'Securitas', 'Metro Cash & Carry'])).toMatchObject({
+      outcome: 'matched',
+    });
+  });
+
   it('picks the candidate whose invoice number the label cites', () => {
     const invoices = [
       anInvoice({ id: 'inv-1', invoiceNumber: 'F-2026-00016' }),

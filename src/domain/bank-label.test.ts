@@ -26,8 +26,25 @@ describe('BankLabel', () => {
       expect(new BankLabel('CB BUREAU VALLEE').namesSupplier('Bureau Vallée')).toBe(true);
     });
 
+    it('recognises a name written as one word', () => {
+      expect(new BankLabel('CB TOTALENERGIES STATION').namesSupplier('Total Energies')).toBe(true);
+    });
+
     it.each([null, '', 'SAS'])('never matches a supplier name without meaningful words (%s)', (name) => {
       expect(new BankLabel('PRLV SEPA SAS').namesSupplier(name)).toBe(false);
+    });
+  });
+
+  describe('mentionsSupplier', () => {
+    it('needs a single meaningful word of the supplier name', () => {
+      const label = new BankLabel('CB METRO PARIS NANTERRE');
+
+      expect(label.mentionsSupplier('Metro Cash & Carry')).toBe(true);
+      expect(label.namesSupplier('Metro Cash & Carry')).toBe(false);
+    });
+
+    it('does not count legal forms as a mention', () => {
+      expect(new BankLabel('PRLV SEPA RAJA SAS').mentionsSupplier('Sage SAS')).toBe(false);
     });
   });
 

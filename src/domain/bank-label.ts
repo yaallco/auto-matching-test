@@ -13,6 +13,10 @@ function wordsOf(text: string): string[] {
     .filter((word) => word !== '');
 }
 
+function meaningfulWordsOf(supplierName: string | null): string[] {
+  return wordsOf(supplierName ?? '').filter((word) => !NOISE_WORDS.has(word));
+}
+
 /**
  * The free text of a bank line, compared word by word. A substring test would say that
  * "VIR TRANSFERT SFRI SARL" names SFR; comparing whole words says it does not.
@@ -26,10 +30,21 @@ export class BankLabel {
     this.tokens = new Set(text.toLowerCase().split(/\s+/));
   }
 
-  /** True when every meaningful word of the supplier name appears in the label. */
+  /**
+   * True when every meaningful word of the supplier name appears in the label, or all of them
+   * glued together: "CB TOTALENERGIES STATION" names "Total Energies".
+   */
   namesSupplier(supplierName: string | null): boolean {
-    const meaningful = wordsOf(supplierName ?? '').filter((word) => !NOISE_WORDS.has(word));
-    return meaningful.length > 0 && meaningful.every((word) => this.words.has(word));
+    const meaningful = meaningfulWordsOf(supplierName);
+    return (
+      meaningful.length > 0 && (meaningful.every((word) => this.words.has(word)) || this.words.has(meaningful.join('')))
+    );
+  }
+
+  /** True when at least one meaningful word of the supplier name appears in the label. */
+  mentionsSupplier(supplierName: string | null): boolean {
+    const meaningful = meaningfulWordsOf(supplierName);
+    return meaningful.some((word) => this.words.has(word)) || this.namesSupplier(supplierName);
   }
 
   /** True when the invoice number appears in the label as a whole token, e.g. "F-2026-00016". */

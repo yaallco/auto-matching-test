@@ -17,9 +17,9 @@ export type MatchOutcome = MatchDecision['outcome'];
  * invoice, it abstains: a wrong match is worse than no match. The closest due date is never
  * evidence, since recurring invoices share the same amount every month.
  *
- * Supplier names only rule candidates out. Once the invoices of other named suppliers are gone,
- * the label names either all the remaining candidates or none of them, so a name can never pick
- * one invoice among several.
+ * Supplier names only rule candidates out. What remains belongs to the supplier the label is
+ * about, or the label is about no known supplier, so a name can never pick one invoice among
+ * several.
  */
 export function decide(
   transaction: BankTransaction,
@@ -68,7 +68,12 @@ export function matchTransactions(
   );
 }
 
-/** "PRLV SEPA HISCOX" cannot pay an Allianz invoice, even when it is the only one with that amount. */
+/**
+ * "PRLV SEPA HISCOX" cannot pay an Allianz invoice, even when it is the only one with that amount.
+ * One word of another supplier is enough to rule the invoice out ("CB METRO PARIS NANTERRE" is
+ * about "Metro Cash & Carry"), unless the label fully names the supplier of this invoice. In
+ * doubt this abstains, which is the cheap mistake.
+ */
 function labelNamesAnotherSupplier(
   transaction: BankTransaction,
   invoice: SupplierInvoice,
@@ -77,7 +82,7 @@ function labelNamesAnotherSupplier(
   const { label } = transaction;
   return (
     !label.namesSupplier(invoice.supplierName) &&
-    supplierNames.some((name) => name !== invoice.supplierName && label.namesSupplier(name))
+    supplierNames.some((name) => name !== invoice.supplierName && label.mentionsSupplier(name))
   );
 }
 
