@@ -1,7 +1,7 @@
 import { BankTransaction } from './bank-transaction';
 import { SupplierInvoice } from './supplier-invoice';
 
-export type MatchReason = 'only_candidate' | 'invoice_number_in_label' | 'supplier_in_label';
+export type MatchReason = 'only_candidate' | 'invoice_number_in_label';
 
 export type MatchDecision =
   | { outcome: 'matched'; transactionId: string; invoiceId: string; reason: MatchReason }
@@ -16,6 +16,10 @@ export type MatchOutcome = MatchDecision['outcome'];
  * Decides which invoice, if any, a transaction pays. When the evidence does not single out one
  * invoice, it abstains: a wrong match is worse than no match. The closest due date is never
  * evidence, since recurring invoices share the same amount every month.
+ *
+ * Supplier names only rule candidates out. Once the invoices of other named suppliers are gone,
+ * the label names either all the remaining candidates or none of them, so a name can never pick
+ * one invoice among several.
  */
 export function decide(
   transaction: BankTransaction,
@@ -35,9 +39,6 @@ export function decide(
 
   const cited = candidates.filter((invoice) => transaction.label.citesInvoiceNumber(invoice.invoiceNumber));
   if (cited.length === 1) return matched(transaction, cited[0], 'invoice_number_in_label');
-
-  const named = candidates.filter((invoice) => transaction.label.namesSupplier(invoice.supplierName));
-  if (named.length === 1) return matched(transaction, named[0], 'supplier_in_label');
 
   return { outcome: 'ambiguous', transactionId, candidateIds: candidates.map((invoice) => invoice.id) };
 }

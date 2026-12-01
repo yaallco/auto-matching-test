@@ -45,7 +45,7 @@ describe('decide', () => {
     });
   });
 
-  it('picks the candidate whose supplier the label names, word by word', () => {
+  it('rules out the invoices of a supplier the label does not name, word by word', () => {
     const invoices = [
       anInvoice({ id: 'sfr', supplierName: 'SFR' }),
       anInvoice({ id: 'sfri', supplierName: 'SFRI SARL', dueDate: '2026-05-12' }),
@@ -63,6 +63,17 @@ describe('decide', () => {
     const transaction = aTransaction({ label: 'PRLV SEPA SAGE' });
 
     expect(decide(transaction, invoices, SUPPLIERS)).toMatchObject({ outcome: 'matched', invoiceId: 'sage' });
+  });
+
+  it('abstains when the label names a supplier with several candidate invoices', () => {
+    const invoices = [
+      anInvoice({ id: 'may', supplierName: 'Orange' }),
+      anInvoice({ id: 'june', supplierName: 'Orange', dueDate: '2026-06-09' }),
+      anInvoice({ id: 'other', supplierName: 'Allianz' }),
+    ];
+    const decision = decide(aTransaction({ label: 'PRLV SEPA ORANGE SA' }), invoices, SUPPLIERS);
+
+    expect(decision).toMatchObject({ outcome: 'ambiguous', candidateIds: ['may', 'june'] });
   });
 
   it('abstains when nothing tells the candidates apart', () => {
